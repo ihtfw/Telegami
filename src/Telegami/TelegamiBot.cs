@@ -82,7 +82,7 @@ namespace Telegami
                 RetryThreshold = config.RetryThreshold
             };
 
-            return new TelegramBotClient(botClientOptions);
+            return new TelegramBotClient(botClientOptions, config.HttpClientFactory?.Invoke());
         }
 
         /// <summary>Gets the application key that identifies this bot.</summary>

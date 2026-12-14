@@ -13,6 +13,12 @@ public class TelegamiBotConfig
     public string? Token { get; set; }
 
     /// <summary>
+    /// Called once when the bot is created. Telegram.Bot uses its default HTTP client
+    /// if the factory is unset or returns <see langword="null"/>.
+    /// </summary>
+    public Func<HttpClient?>? HttpClientFactory { get; set; }
+
+    /// <summary>
     /// By default, we don't process other bots messages.
     /// </summary>
     public bool IgnoreBotMessages { get; set; } = true;
