@@ -8,6 +8,9 @@ namespace Telegami.Scenes;
 [AttributeUsage(AttributeTargets.Class)]
 public class SceneAttribute : Attribute
 {
+    /// <summary>Specifies the name used to register and enter a scene.</summary>
+    /// <param name="name">A nonempty scene name.</param>
+    /// <exception cref="ArgumentException">The name is null, empty, or whitespace.</exception>
     public SceneAttribute(string name)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -16,8 +19,12 @@ public class SceneAttribute : Attribute
         Name = name;
     }
 
+    /// <summary>Gets the custom name of the scene.</summary>
     public string Name { get; }
 
+    /// <summary>Resolves the registration name for a scene type.</summary>
+    /// <param name="type">The scene type to inspect.</param>
+    /// <returns>The name from <see cref="SceneAttribute"/>, or the type’s simple name when the attribute is absent.</returns>
     public static string ResolveSceneName(Type type)
     {
         var attribute = type.GetCustomAttribute<SceneAttribute>();

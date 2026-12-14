@@ -5,6 +5,7 @@ using Telegram.Bot.Types.Enums;
 
 namespace Telegami;
 
+/// <summary>Provides fluent methods for registering command, message, and callback query handlers.</summary>
 public static class MessagesHandlerEx
 {
     /// <summary>

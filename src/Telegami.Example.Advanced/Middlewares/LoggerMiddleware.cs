@@ -2,8 +2,10 @@
 
 namespace Telegami.Example.Advanced.Middlewares;
 
+/// <summary>Writes incoming messages and callback queries to the console before continuing the pipeline.</summary>
 public class LoggerMiddleware : ITelegamiMiddleware
 {
+    /// <inheritdoc/>
     public async Task InvokeAsync(MessageContext ctx, MessageContextDelegate next)
     {
         if (ctx.Update.CallbackQuery != null)

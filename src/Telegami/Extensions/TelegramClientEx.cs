@@ -6,6 +6,7 @@ using Telegram.Bot.Types.ReplyMarkups;
 
 namespace Telegami.Extensions
 {
+    /// <summary>Extends the Telegram client with long-message sending and retry helpers.</summary>
     public static class TelegramClientEx
     {
         /// <summary>Use this method to send long(more then 4096 chars, will split automatically) text messages. Will automatically Retry if a limit has been exceeded.</summary>

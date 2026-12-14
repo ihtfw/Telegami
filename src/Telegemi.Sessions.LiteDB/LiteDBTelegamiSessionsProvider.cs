@@ -2,10 +2,13 @@
 
 namespace Telegami.Sessions.LiteDB;
 
+/// <summary>Persists Telegami sessions in a LiteDB database.</summary>
 public class LiteDBTelegamiSessionsProvider : ReaderWriterLockTelegamiSessionsProvider, IDisposable
 {
     readonly LiteDatabase _liteDatabase;
 
+    /// <summary>Opens the configured database and ensures the session lookup indexes exist.</summary>
+    /// <param name="config">The LiteDB connection settings for session storage.</param>
     public LiteDBTelegamiSessionsProvider(LiteDBTelegamiSessionsProviderConfig config)
     {
         _liteDatabase = new LiteDatabase(config.ConnectionString);
@@ -16,6 +19,7 @@ public class LiteDBTelegamiSessionsProvider : ReaderWriterLockTelegamiSessionsPr
         liteCollection.EnsureIndex(x => x.UserId);
     }
 
+    /// <inheritdoc/>
     protected override Task<TelegamiSession?> InternalGetAsync(TelegamiSessionKey key)
     {
         var collection = _liteDatabase.GetCollection<SessionItem>();
@@ -29,6 +33,7 @@ public class LiteDBTelegamiSessionsProvider : ReaderWriterLockTelegamiSessionsPr
         return Task.FromResult<TelegamiSession?>(null);
     }
 
+    /// <inheritdoc/>
     protected override Task InternalSetAsync(TelegamiSessionKey key, TelegamiSession session)
     {
         var collection = _liteDatabase.GetCollection<SessionItem>();
@@ -55,6 +60,7 @@ public class LiteDBTelegamiSessionsProvider : ReaderWriterLockTelegamiSessionsPr
         return Task.CompletedTask;
     }
 
+    /// <inheritdoc/>
     public void Dispose()
     {
         _liteDatabase.Dispose();

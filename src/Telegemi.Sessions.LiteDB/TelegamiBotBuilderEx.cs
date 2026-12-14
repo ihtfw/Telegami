@@ -3,6 +3,7 @@ using Telegami.Extensions;
 
 namespace Telegami.Sessions.LiteDB;
 
+/// <summary>Provides builder extensions for registering LiteDB session storage for a bot.</summary>
 public static class TelegamiBotBuilderEx
 {
     /// <summary>

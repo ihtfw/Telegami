@@ -11,6 +11,8 @@ public class DatePickerWizardScene : WizardScene
 {
     private const int YearBatch = 16;
 
+    /// <summary>Creates a wizard that asks for a year, month, and day.</summary>
+    /// <param name="stages">Optional stages to run before the date selection stages.</param>
     public DatePickerWizardScene(params Delegate[] stages) : base(stages)
     {
         Add(AskYear, nameof(AskYear));
@@ -23,13 +25,18 @@ public class DatePickerWizardScene : WizardScene
         Add(GetDay, nameof(GetDay));
     }
 
+    /// <summary>Gets or sets the lower bound for year navigation and typed year input.</summary>
     public int MinYear { get; set; } = 1900;
+    /// <summary>Gets or sets the upper bound for year navigation and typed year input.</summary>
     public int MaxYear { get; set; } = DateTime.Now.Year + 100;
 
+    /// <summary>Gets or sets the text displayed above each date selection prompt.</summary>
     public string Message { get; set; } = "";
 
+    /// <summary>Gets or sets whether to show the cancel button in the year picker.</summary>
     public bool AllowCancellation { get; set; } = true;
 
+    /// <summary>Shows a page of years, or advances to the month prompt if a year is already selected.</summary>
     public async Task AskYear(MessageContext ctx, WizardContext<DatePickerWizardSceneState> wiz)
     {
         if (wiz.State.Year != null)
@@ -100,6 +107,7 @@ public class DatePickerWizardScene : WizardScene
         return $"{Message}\n{subMessage}";
     }
 
+    /// <summary>Handles year selection by text or button and processes year navigation and cancellation.</summary>
     public async Task GetYear(MessageContext ctx, WizardContext<DatePickerWizardSceneState> wiz)
     {
         if (!ctx.IsCallbackQuery)
@@ -149,6 +157,7 @@ public class DatePickerWizardScene : WizardScene
         await ctx.LeaveSceneAsync();
     }
 
+    /// <summary>Prompts for a month, or advances to the day prompt if a month is already selected.</summary>
     public async Task AskMonth(MessageContext ctx, WizardContext<DatePickerWizardSceneState> wiz)
     {
         if (wiz.State.Month != null)
@@ -170,6 +179,9 @@ public class DatePickerWizardScene : WizardScene
         wiz.Next();
     }
 
+    /// <summary>Parses an English month name or three-letter abbreviation, ignoring case.</summary>
+    /// <param name="input">The month text to parse.</param>
+    /// <returns>A month number from 1 to 12, or -1 for unrecognized input.</returns>
     public int MonthToNumber(string? input)
     {
         if (string.IsNullOrEmpty(input))
@@ -219,6 +231,7 @@ public class DatePickerWizardScene : WizardScene
         }
     }
 
+    /// <summary>Reads an English month name from the message or callback data and advances to day selection.</summary>
     public async Task GetMonth(MessageContext ctx, WizardContext<DatePickerWizardSceneState> wiz)
     {
         if (!ctx.IsCallbackQuery)
@@ -261,6 +274,7 @@ public class DatePickerWizardScene : WizardScene
         await ctx.LeaveSceneAsync();
     }
 
+    /// <summary>Prompts for a day in the selected month, or exits if a day is already selected.</summary>
     public async Task AskDay(MessageContext ctx, WizardContext<DatePickerWizardSceneState> wiz)
     {
         if (wiz.State.Day != null)
@@ -286,6 +300,7 @@ public class DatePickerWizardScene : WizardScene
         wiz.Next();
     }
 
+    /// <summary>Handles the day selection and exits the scene after saving a valid day.</summary>
     public async Task GetDay(MessageContext ctx, WizardContext<DatePickerWizardSceneState> wiz)
     {
         if (!ctx.IsCallbackQuery)

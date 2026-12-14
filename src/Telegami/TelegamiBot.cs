@@ -13,8 +13,10 @@ using Telegram.Bot.Types.Enums;
 
 namespace Telegami
 {
+    /// <summary>Receives Telegram updates and dispatches them through middleware, scenes, and registered handlers.</summary>
     public class TelegamiBot : IMessagesHandler
     {
+        /// <summary>The registration key used when no bot name is supplied.</summary>
         public const string DefaultKey = "default";
 
         // ReSharper disable once NotAccessedField.Local
@@ -36,6 +38,9 @@ namespace Telegami
         /// </summary>
         public ITelegramBotClient Client { get; }
 
+        /// <summary>Creates a bot with the default registration key and the supplied Telegram token.</summary>
+        /// <param name="serviceProvider">The application service provider.</param>
+        /// <param name="token">The bot token issued by Telegram.</param>
         public TelegamiBot(IServiceProvider serviceProvider, string token) :
             this(serviceProvider, DefaultKey, new TelegamiBotConfig
             {
@@ -80,6 +85,7 @@ namespace Telegami
             return new TelegramBotClient(botClientOptions);
         }
 
+        /// <summary>Gets the application key that identifies this bot.</summary>
         public string Key { get; }
 
         /// <summary>
@@ -91,7 +97,9 @@ namespace Telegami
             _unhandledExceptionHandlers.Add(handler);
         }
 
+        /// <summary>Gets the application service provider used to create scopes for incoming updates.</summary>
         public IServiceProvider ServiceProvider { get; }
+        /// <summary>Gets the provider that loads and saves sessions for this bot.</summary>
         public ITelegamiSessionsProvider SessionsProvider { get; }
 
         /// <summary>
@@ -431,36 +439,43 @@ namespace Telegami
 
         IReadOnlyList<IMessageHandler> IMessagesHandler.Handlers => _messagesHandler.Handlers;
 
+        /// <inheritdoc/>
         public void Command<TCommandHandler>(string command, MessageHandlerOptions? options = null) where TCommandHandler : ITelegamiCommandHandler
         {
             _messagesHandler.Command<TCommandHandler>(command, options);
         }
 
+        /// <inheritdoc/>
         public void Command(string command, Delegate handler, MessageHandlerOptions? options = null)
         {
             _messagesHandler.Command(command, handler, options);
         }
 
+        /// <inheritdoc/>
         public void Hears(string text, Delegate handler, MessageHandlerOptions? options = null)
         {
             _messagesHandler.Hears(text, handler, options);
         }
 
+        /// <inheritdoc/>
         public void On(MessageType messageType, Delegate handler, MessageHandlerOptions? options = null)
         {
             _messagesHandler.On(messageType, handler, options);
         }
 
+        /// <inheritdoc/>
         public void On(UpdateType updateType, Delegate handler, MessageHandlerOptions? options = null)
         {
             _messagesHandler.On(updateType, handler, options);
         }
 
+        /// <inheritdoc/>
         public void CallbackQuery(string match, Delegate handler, MessageHandlerOptions? options = null)
         {
             _messagesHandler.CallbackQuery(match, handler, options);
         }
 
+        /// <inheritdoc/>
         public void CallbackQuery(Regex match, Delegate handler, MessageHandlerOptions? options = null)
         {
             _messagesHandler.CallbackQuery(match, handler, options);

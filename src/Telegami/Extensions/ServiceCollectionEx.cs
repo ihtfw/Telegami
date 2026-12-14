@@ -6,11 +6,15 @@ using Telegami.Scenes;
 
 namespace Telegami.Extensions;
 
+/// <summary>Registers services used by a Telegami bot.</summary>
 public class TelegamiBotBuilder
 {
+    /// <summary>Gets the application key that identifies the bot registration.</summary>
     public string Key { get; }
+    /// <summary>Gets the service collection used to register commands, scenes, middleware, and session storage.</summary>
     public IServiceCollection ServiceCollection { get; }
 
+    /// <summary>Creates a builder for the given bot key and service collection.</summary>
     public TelegamiBotBuilder(string key, IServiceCollection serviceCollection)
     {
         Key = key;
@@ -163,8 +167,13 @@ public class TelegamiBotBuilder
     }
 }
 
+/// <summary>Provides extension methods for registering Telegami bots with dependency injection.</summary>
 public static class ServiceCollectionEx
 {
+    /// <summary>Registers the default Telegami bot using its Telegram token.</summary>
+    /// <param name="serviceCollection">The service collection to register the bot with.</param>
+    /// <param name="token">The bot token issued by Telegram.</param>
+    /// <returns>A builder for registering the bot’s services.</returns>
     public static TelegamiBotBuilder AddTelegamiBot(this IServiceCollection serviceCollection, string token)
     {
         return serviceCollection.AddTelegamiBot(TelegamiBot.DefaultKey, config =>
@@ -173,6 +182,11 @@ public static class ServiceCollectionEx
         });
     }
 
+    /// <summary>Registers a named Telegami bot using its Telegram token.</summary>
+    /// <param name="serviceCollection">The service collection to register the bot with.</param>
+    /// <param name="key">The application key used to look up this bot.</param>
+    /// <param name="token">The bot token issued by Telegram.</param>
+    /// <returns>A builder for registering the bot’s services.</returns>
     public static TelegamiBotBuilder AddTelegamiBot(this IServiceCollection serviceCollection, string key, string token)
     {
         return serviceCollection.AddTelegamiBot(key, config =>
@@ -181,16 +195,29 @@ public static class ServiceCollectionEx
         });
     }
 
+    /// <summary>Registers the default Telegami bot with service-provider configuration.</summary>
+    /// <param name="serviceCollection">The service collection to register the bot with.</param>
+    /// <param name="configure">Configures the bot with access to the application’s service provider when the bot is created.</param>
+    /// <returns>A builder for registering the bot’s services.</returns>
     public static TelegamiBotBuilder AddTelegamiBot(this IServiceCollection serviceCollection, Action<IServiceProvider, TelegamiBotConfig> configure)
     {
         return AddTelegamiBot(serviceCollection, TelegamiBot.DefaultKey, configure);
     }
 
+    /// <summary>Registers the default Telegami bot with the supplied configuration callback.</summary>
+    /// <param name="serviceCollection">The service collection to register the bot with.</param>
+    /// <param name="configure">Configures the bot when its singleton instance is created.</param>
+    /// <returns>A builder for registering the bot’s services.</returns>
     public static TelegamiBotBuilder AddTelegamiBot(this IServiceCollection serviceCollection, Action<TelegamiBotConfig> configure)
     {
         return AddTelegamiBot(serviceCollection, TelegamiBot.DefaultKey, configure);
     }
 
+    /// <summary>Registers a named Telegami bot with service-provider configuration.</summary>
+    /// <param name="serviceCollection">The service collection to register the bot with.</param>
+    /// <param name="key">The application key used to look up this bot.</param>
+    /// <param name="configure">Configures the bot with access to the application’s service provider when the bot is created.</param>
+    /// <returns>A builder for registering the bot’s services.</returns>
     public static TelegamiBotBuilder AddTelegamiBot(this IServiceCollection serviceCollection, string key,
         Action<IServiceProvider, TelegamiBotConfig> configure)
     {
@@ -210,6 +237,11 @@ public static class ServiceCollectionEx
         return new TelegamiBotBuilder(key, serviceCollection);
     }
 
+    /// <summary>Registers a named Telegami bot with the supplied configuration callback.</summary>
+    /// <param name="serviceCollection">The service collection to register the bot with.</param>
+    /// <param name="key">The application key used to look up this bot.</param>
+    /// <param name="configure">Configures the bot when its singleton instance is created.</param>
+    /// <returns>A builder for registering the bot’s services.</returns>
     public static TelegamiBotBuilder AddTelegamiBot(this IServiceCollection serviceCollection, string key, Action<TelegamiBotConfig> configure)
     {
         if (serviceCollection.All(x => x.ServiceType != typeof(TelegamiBotsManager)))

@@ -9,22 +9,31 @@ using Telegram.Bot.Types.ReplyMarkups;
 
 namespace Telegami;
 
+/// <summary>Provides the Telegram update, session, and services available to handlers and middleware.</summary>
 public sealed class MessageContext
 {
+    /// <summary>Gets the bot processing this update.</summary>
     public TelegamiBot Bot { get; }
 
+    /// <summary>Gets the original Telegram update.</summary>
     public Update Update { get; }
 
+    /// <summary>Gets the message associated with the update, including the message containing a pressed inline button.</summary>
     public Message Message { get; }
 
+    /// <summary>Gets the user who sent the callback query or, for other updates, the message sender.</summary>
     public User From => Update.CallbackQuery?.From ?? Message.From!;
 
+    /// <summary>Gets the chat containing the message.</summary>
     public Chat Chat => Message.Chat;
 
+    /// <summary>Gets the Telegram user account of the bot processing the update.</summary>
     public User BotUser { get; }
 
+    /// <summary>Gets the dependency injection scope for this update.</summary>
     public AsyncServiceScope Scope { get; }
 
+    /// <summary>Gets the slash command parsed from the message text, or null if parsing failed.</summary>
     public BotCommand? BotCommand { get; }
 
     internal MessageContext(TelegamiBot bot, Update update, Message message, User botUser, AsyncServiceScope scope,
@@ -55,10 +64,14 @@ public sealed class MessageContext
     /// </summary>
     public Dictionary<string, object> State { get; } = new();
 
+    /// <summary>Gets or sets the session for the current chat, thread, and user.</summary>
     public TelegamiSession Session { get; set; }
 
+    /// <summary>Gets whether the message text was parsed as a slash command.</summary>
     public bool IsCommand => BotCommand != null;
+    /// <summary>Gets whether the update contains nonempty callback query data.</summary>
     public bool IsCallbackQuery => !string.IsNullOrEmpty(CallbackData);
+    /// <summary>Gets the callback data sent by the inline button, if present.</summary>
     public string? CallbackData => Update.CallbackQuery?.Data;
 
     /// <summary>
@@ -319,6 +332,7 @@ public sealed class MessageContext
         return messages;
     }
 
+    /// <summary>Attempts to remove the inline keyboard from the message that triggered the callback query.</summary>
     public async Task RemoveMarkup()
     {
         if (Update.Type != UpdateType.CallbackQuery)
@@ -400,6 +414,7 @@ public sealed class MessageContext
         scene.UserMessageIds.Remove(Message.Id);
     }
 
+    /// <summary>Attempts to delete each tracked user message in the current scene and clears its tracked IDs.</summary>
     public async Task DeleteSceneUserMessagesAsync()
     {
         var scene = Session.Scenes.LastOrDefault();
