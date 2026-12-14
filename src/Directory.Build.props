@@ -3,6 +3,7 @@
     <LangVersion>12</LangVersion>
     <IsPackable>false</IsPackable>
     <Authors>ihtfw</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Company>ihtfw</Company>
     <PackageProjectUrl>https://github.com/ihtfw/Teligami</PackageProjectUrl>
     <RepositoryUrl>https://github.com/ihtfw/Teligami</RepositoryUrl>
