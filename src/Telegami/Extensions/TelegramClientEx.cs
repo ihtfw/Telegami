@@ -46,32 +46,26 @@ namespace Telegami.Extensions
                 return Array.Empty<Message>();
             }
 
-            var count = (int)Math.Ceiling(text.Length / 4096.0);
-            if (count == 1)
-            {
-                // no need to Chuck
-                var message = await client.SendMessage(chatId, text, parseMode, replyParameters, replyMarkup,
-                    linkPreviewOptions, messageThreadId, entities, disableNotification, protectContent, messageEffectId,
-                    businessConnectionId, allowPaidBroadcast, cancellationToken);
-                return [message];
-            }
-
+            const int maxLength = 4096;
+            var count = 1 + (text.Length - 1) / maxLength;
             var result = new Message[count];
-
-            var index = 0;
-            foreach (var chunk in text.Chunk(4096))
+            for (var index = 0; index < count; index++)
             {
-                var messageChunk = new string(chunk);
-
-                var message = await client.SendMessage(chatId, messageChunk, parseMode, replyParameters, replyMarkup,
-                    linkPreviewOptions, messageThreadId, entities, disableNotification, protectContent, messageEffectId,
-                    businessConnectionId, allowPaidBroadcast, cancellationToken);
-
-                result[index] = message;
-
-                // set to null, so we send them only with the first message
-                entities = null;
-                index++;
+                var offset = index * maxLength;
+                var chunk = text.Substring(offset, Math.Min(maxLength, text.Length - offset));
+                result[index] = await client.SendMessage(chatId, chunk,
+                    parseMode: parseMode,
+                    replyParameters: replyParameters,
+                    replyMarkup: replyMarkup,
+                    linkPreviewOptions: linkPreviewOptions,
+                    messageThreadId: messageThreadId,
+                    entities: index == 0 ? entities : null,
+                    disableNotification: disableNotification,
+                    protectContent: protectContent,
+                    messageEffectId: messageEffectId,
+                    businessConnectionId: businessConnectionId,
+                    allowPaidBroadcast: allowPaidBroadcast,
+                    cancellationToken: cancellationToken);
             }
 
             return result;

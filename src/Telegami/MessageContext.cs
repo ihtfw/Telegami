@@ -216,7 +216,21 @@ public sealed class MessageContext
             MessageId = Message.Id
         };
 
-        var message = await Bot.Client.SendDocument(Message.Chat, document, caption, parseMode, replyParameters, replyMarkup, thumbnail, messageThreadId, captionEntities, disableContentTypeDetection, disableNotification, protectContent, messageEffectId, businessConnectionId, allowPaidBroadcast, cancellationToken);
+        var message = await Bot.Client.SendDocument(Message.Chat, document,
+            caption: caption,
+            parseMode: parseMode,
+            replyParameters: replyParameters,
+            replyMarkup: replyMarkup,
+            thumbnail: thumbnail,
+            messageThreadId: messageThreadId,
+            captionEntities: captionEntities,
+            disableContentTypeDetection: disableContentTypeDetection,
+            disableNotification: disableNotification,
+            protectContent: protectContent,
+            messageEffectId: messageEffectId,
+            businessConnectionId: businessConnectionId,
+            allowPaidBroadcast: allowPaidBroadcast,
+            cancellationToken: cancellationToken);
 
         Session.CurrentScene()?.AddBotMessageId(message);
         return message;
@@ -255,7 +269,20 @@ public sealed class MessageContext
         bool allowPaidBroadcast = false,
         CancellationToken cancellationToken = default)
     {
-        var message = await Bot.Client.SendDocument(Message.Chat, document, caption, parseMode, replyParameters: null, replyMarkup, thumbnail, messageThreadId, captionEntities, disableContentTypeDetection, disableNotification, protectContent, messageEffectId, businessConnectionId, allowPaidBroadcast, cancellationToken);
+        var message = await Bot.Client.SendDocument(Message.Chat, document,
+            caption: caption,
+            parseMode: parseMode,
+            replyMarkup: replyMarkup,
+            thumbnail: thumbnail,
+            messageThreadId: messageThreadId,
+            captionEntities: captionEntities,
+            disableContentTypeDetection: disableContentTypeDetection,
+            disableNotification: disableNotification,
+            protectContent: protectContent,
+            messageEffectId: messageEffectId,
+            businessConnectionId: businessConnectionId,
+            allowPaidBroadcast: allowPaidBroadcast,
+            cancellationToken: cancellationToken);
 
         Session.CurrentScene()?.AddBotMessageId(message);
         return message;
