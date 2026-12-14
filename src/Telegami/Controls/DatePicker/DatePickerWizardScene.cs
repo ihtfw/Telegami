@@ -297,6 +297,7 @@ public class DatePickerWizardScene : WizardScene
             if (int.TryParse(msg, out var day) && day >= 1 && day <= daysInMonth)
             {
                 wiz.State.Day = day;
+                wiz.StateChanged();
                 await ctx.LeaveSceneAsync();
                 return;
             }
@@ -321,6 +322,7 @@ public class DatePickerWizardScene : WizardScene
         {
             var day = int.Parse(ctx.CallbackData.Substring(4));
             wiz.State.Day = day;
+            wiz.StateChanged();
             await ctx.LeaveSceneAsync();
             return;
         }

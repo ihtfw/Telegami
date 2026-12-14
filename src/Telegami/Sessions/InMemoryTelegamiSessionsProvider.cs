@@ -4,7 +4,7 @@ namespace Telegami.Sessions;
 
 public abstract class ReaderWriterLockTelegamiSessionsProvider : ITelegamiSessionsProvider
 {
-    private readonly ReaderWriterLockSlim _readerWriterLockSlim = new();
+    private readonly SemaphoreSlim _storageLock = new(1, 1);
 
     /// <summary>
     /// without checking concurrency
@@ -18,28 +18,28 @@ public abstract class ReaderWriterLockTelegamiSessionsProvider : ITelegamiSessio
 
     public async Task<TelegamiSession?> GetAsync(TelegamiSessionKey key)
     {
-        _readerWriterLockSlim.EnterReadLock();
+        await _storageLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            return await InternalGetAsync(key);
+            return await InternalGetAsync(key).ConfigureAwait(false);
         }
         finally
         {
-            _readerWriterLockSlim.ExitReadLock();
+            _storageLock.Release();
         }
     }
 
     public async Task SetAsync(TelegamiSessionKey key, TelegamiSession session)
     {
-        _readerWriterLockSlim.EnterWriteLock();
+        await _storageLock.WaitAsync().ConfigureAwait(false);
         try
         {
             session.RefreshConcurrencyToken();
-            await InternalSetAsync(key, session);
+            await InternalSetAsync(key, session).ConfigureAwait(false);
         }
         finally
         {
-            _readerWriterLockSlim.ExitWriteLock();
+            _storageLock.Release();
         }
     }
 
@@ -48,20 +48,19 @@ public abstract class ReaderWriterLockTelegamiSessionsProvider : ITelegamiSessio
     {
         var session = await GetAsync(key) ?? new TelegamiSession();
 
-        SpinWait spinner = default;
         while (true)
         {
             var prevToken = session.ConcurrencyToken;
             await updateTask(session, state);
 
-            _readerWriterLockSlim.EnterWriteLock();
+            await _storageLock.WaitAsync().ConfigureAwait(false);
             try
             {
-                var current = await InternalGetAsync(key) ?? new TelegamiSession();
+                var current = await InternalGetAsync(key).ConfigureAwait(false) ?? new TelegamiSession();
                 if (current.ConcurrencyToken == prevToken)
                 {
                     session.RefreshConcurrencyToken();
-                    await InternalSetAsync(key, session);
+                    await InternalSetAsync(key, session).ConfigureAwait(false);
                     return;
                 }
 
@@ -70,10 +69,8 @@ public abstract class ReaderWriterLockTelegamiSessionsProvider : ITelegamiSessio
             }
             finally
             {
-                _readerWriterLockSlim.ExitWriteLock();
+                _storageLock.Release();
             }
-
-            spinner.SpinOnce();
         }
     }
 
@@ -87,37 +84,13 @@ public abstract class ReaderWriterLockTelegamiSessionsProvider : ITelegamiSessio
         return UpdateAsync(key, (s, h) => h(s), updateAction);
     }
 
-    public async Task UpdateAsync<TState>(TelegamiSessionKey key, Action<TelegamiSession, TState> updateAction, TState state)
+    public Task UpdateAsync<TState>(TelegamiSessionKey key, Action<TelegamiSession, TState> updateAction, TState state)
     {
-        var session = await GetAsync(key) ?? new TelegamiSession();
-
-        SpinWait spinner = default;
-        while (true)
+        return UpdateAsync(key, (session, value) =>
         {
-            var prevToken = session.ConcurrencyToken;
-            updateAction(session, state);
-
-            _readerWriterLockSlim.EnterWriteLock();
-            try
-            {
-                var current = await InternalGetAsync(key) ?? new TelegamiSession();
-                if (current.ConcurrencyToken == prevToken)
-                {
-                    session.RefreshConcurrencyToken();
-                    await InternalSetAsync(key, session);
-                    return;
-                }
-
-                // let's try again with new session
-                session = current;
-            }
-            finally
-            {
-                _readerWriterLockSlim.ExitWriteLock();
-            }
-
-            spinner.SpinOnce();
-        }
+            updateAction(session, value);
+            return Task.CompletedTask;
+        }, state);
     }
 
 }

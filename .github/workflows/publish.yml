@@ -6,7 +6,11 @@ on:
       - 'v*'  # e.g. v1.0.0, v1.2.3
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   publish:
+    needs: test
     runs-on: ubuntu-latest
 
     steps:

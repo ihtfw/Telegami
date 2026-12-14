@@ -198,12 +198,22 @@ class Person
 
 Check out [Wiki](https://github.com/ihtfw/Telegami/wiki) for more.
 
+## Running the tests
+
+Install the .NET 10 SDK and the .NET 8 and 9 runtimes, then run this command from the repository root.
+
+```sh
+dotnet test src/Telegami.sln -c Release
+```
+
+The suite runs on all three target frameworks. It records Telegram requests locally and uses temporary files for LiteDB.
+
 # Roadmap
 
 ## v1.0.0
 
 - [ ] Stable code base
-- [ ] Write tests
+- [x] Write tests
 - [ ] Implement primitives, so it's easy to implement workflows
   - [ ] DatePicker
   - [ ] TODO what else?

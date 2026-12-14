@@ -6,6 +6,7 @@ namespace Telegami.Scenes
     {
         private readonly Dictionary<string, Type> _nameToSceneType = new();
         private readonly Dictionary<string, IScene> _nameToScene = new();
+        private readonly HashSet<Type> _expandedSceneTypes = new();
 
         public void Add(string name, IScene sceneInstance)
         {
@@ -28,24 +29,28 @@ namespace Telegami.Scenes
 
         private void AddSubScenesFromAttributes(Type sceneType)
         {
-            var queue = new Queue<SubSceneAttribute>(sceneType.GetCustomAttributes<SubSceneAttribute>());
-            while (queue.TryDequeue(out var attribute))
+            var pending = new Queue<Type>();
+            pending.Enqueue(sceneType);
+            while (pending.TryDequeue(out var parent))
             {
-                Add(attribute.Name, attribute.Type, ignoreDuplicates: true);
+                if (!_expandedSceneTypes.Add(parent))
+                    continue;
 
-                foreach (var subAttribute in attribute.Type.GetCustomAttributes<SubSceneAttribute>())
+                foreach (var child in parent.GetCustomAttributes<SubSceneAttribute>())
                 {
-                    queue.Enqueue(subAttribute);
+                    if (RegisterType(child.Name, child.Type, ignoreDuplicates: true))
+                        pending.Enqueue(child.Type);
                 }
             }
         }
 
-        public void Add<TScene>(string sceneName, bool ignoreDuplicates = false) where TScene : IScene
+        public void Add(string sceneName, Type sceneType)
         {
-            Add(sceneName, typeof(TScene), ignoreDuplicates);
+            RegisterType(sceneName, sceneType, ignoreDuplicates: false);
+            AddSubScenesFromAttributes(sceneType);
         }
 
-        public void Add(string sceneName, Type sceneType, bool ignoreDuplicates = false)
+        private bool RegisterType(string sceneName, Type sceneType, bool ignoreDuplicates)
         {
             if (string.IsNullOrEmpty(sceneName))
             {
@@ -66,7 +71,7 @@ namespace Telegami.Scenes
             {
                 if (ignoreDuplicates)
                 {
-                    return;
+                    return false;
                 }
                 throw new ArgumentException(
                     $"Scene '{sceneName}' already registered in the bot with type {existingSceneType.FullName}. You was trying to register scene {sceneType.FullName}");
@@ -76,7 +81,7 @@ namespace Telegami.Scenes
             {
                 if (ignoreDuplicates)
                 {
-                    return;
+                    return false;
                 }
 
                 throw new ArgumentException(
@@ -84,8 +89,7 @@ namespace Telegami.Scenes
             }
 
             _nameToSceneType.Add(sceneName, sceneType);
-            
-            AddSubScenesFromAttributes(sceneType);
+            return true;
         }
 
         public bool TryGet(string sceneName, IServiceProvider serviceProvider, out IScene? scene)

@@ -16,6 +16,7 @@
     <None Include="..\..\assets\logo-package.png" Pack="true" PackagePath="\" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Telegami.Tests" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Telegram.Bot" />
   </ItemGroup>

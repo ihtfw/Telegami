@@ -57,7 +57,7 @@ namespace Telegami.Middlewares
                         await ctx.RemoveMarkup();
                     }
 
-                    if (messageHandler.Options.UserHandling)
+                    if (messageHandler.Options.UserHandling && !ctx.IsHandled)
                     {
                         continue;
                     }

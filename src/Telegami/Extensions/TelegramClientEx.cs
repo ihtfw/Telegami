@@ -9,6 +9,8 @@ namespace Telegami.Extensions
     public static class TelegramClientEx
     {
         /// <summary>Use this method to send long(more then 4096 chars, will split automatically) text messages. Will automatically Retry if a limit has been exceeded.</summary>
+        /// <remarks>Each chunk is parsed independently when using HTML or Markdown. Use explicit
+        /// <paramref name="entities"/> for formatting that spans multiple messages.</remarks>
         /// <param name="client">An instance of <see cref="ITelegramBotClient"/></param>
         /// <param name="chatId">Unique identifier for the target chat or username of the target channel (in the format <c>@channelusername</c>)</param>
         /// <param name="text">Text of the message to be sent, 1-4096 characters after entities parsing</param>
@@ -47,28 +49,58 @@ namespace Telegami.Extensions
             }
 
             const int maxLength = 4096;
-            var count = 1 + (text.Length - 1) / maxLength;
-            var result = new Message[count];
-            for (var index = 0; index < count; index++)
+            var result = new List<Message>(1 + (text.Length - 1) / maxLength);
+            var ranges = text.Length > maxLength ? entities?.ToArray() : null;
+            for (var offset = 0; offset < text.Length;)
             {
-                var offset = index * maxLength;
-                var chunk = text.Substring(offset, Math.Min(maxLength, text.Length - offset));
-                result[index] = await client.SendMessage(chatId, chunk,
+                var length = Math.Min(maxLength, text.Length - offset);
+                var end = offset + length;
+                if (end < text.Length && char.IsSurrogatePair(text[end - 1], text[end]))
+                    length--;
+
+                var chunk = text.Substring(offset, length);
+                var message = await client.SendMessage(chatId, chunk,
                     parseMode: parseMode,
                     replyParameters: replyParameters,
                     replyMarkup: replyMarkup,
                     linkPreviewOptions: linkPreviewOptions,
                     messageThreadId: messageThreadId,
-                    entities: index == 0 ? entities : null,
+                    entities: ranges == null ? entities : SliceEntities(ranges, offset, length),
                     disableNotification: disableNotification,
                     protectContent: protectContent,
                     messageEffectId: messageEffectId,
                     businessConnectionId: businessConnectionId,
                     allowPaidBroadcast: allowPaidBroadcast,
                     cancellationToken: cancellationToken);
+                result.Add(message);
+                offset += length;
             }
 
-            return result;
+            return result.ToArray();
+        }
+
+        private static IEnumerable<MessageEntity> SliceEntities(MessageEntity[] entities, int offset, int length)
+        {
+            foreach (var entity in entities)
+            {
+                var start = Math.Max(offset, entity.Offset);
+                var end = Math.Min(offset + length, entity.Offset + entity.Length);
+                if (start >= end)
+                    continue;
+
+                yield return new MessageEntity
+                {
+                    Type = entity.Type,
+                    Offset = start - offset,
+                    Length = end - start,
+                    Url = entity.Url,
+                    User = entity.User,
+                    Language = entity.Language,
+                    CustomEmojiId = entity.CustomEmojiId,
+                    UnixTime = entity.UnixTime,
+                    DateTimeFormat = entity.DateTimeFormat
+                };
+            }
         }
 
         /// <summary> 

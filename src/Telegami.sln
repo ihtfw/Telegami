@@ -19,12 +19,18 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Telegami.Example.Advanced",
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Telegami.Example.SeeInAction", "Telegami.Example.SeeInAction\Telegami.Example.SeeInAction.csproj", "{DC9C4000-4589-421D-9C45-05ACE3BA0B02}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Telegami.Tests", "Telegami.Tests\Telegami.Tests.csproj", "{03CAFD31-320C-4D0A-9956-D03A064DF52F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
 		Release|Any CPU = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{03CAFD31-320C-4D0A-9956-D03A064DF52F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{03CAFD31-320C-4D0A-9956-D03A064DF52F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{03CAFD31-320C-4D0A-9956-D03A064DF52F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{03CAFD31-320C-4D0A-9956-D03A064DF52F}.Release|Any CPU.Build.0 = Release|Any CPU
 		{7B2E0AE5-3453-4FF8-B6AF-759B13C0AFC3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{7B2E0AE5-3453-4FF8-B6AF-759B13C0AFC3}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{7B2E0AE5-3453-4FF8-B6AF-759B13C0AFC3}.Release|Any CPU.ActiveCfg = Release|Any CPU

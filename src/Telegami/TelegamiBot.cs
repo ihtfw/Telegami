@@ -51,15 +51,25 @@ namespace Telegami
         /// <param name="key">name of the bot inside application, it can be anything</param>
         /// <param name="config"></param>
         public TelegamiBot(IServiceProvider serviceProvider, string key, TelegamiBotConfig config)
+            : this(serviceProvider, key, config, CreateClient(config))
+        {
+        }
+
+        internal TelegamiBot(IServiceProvider serviceProvider, string key, TelegamiBotConfig config, ITelegramBotClient client)
+        {
+            _config = config;
+            ServiceProvider = serviceProvider;
+            Key = key;
+            Client = client;
+            SessionsProvider = serviceProvider.GetKeyedService<ITelegamiSessionsProvider>(key) ?? new InMemoryTelegamiSessionsProvider();
+        }
+
+        private static ITelegramBotClient CreateClient(TelegamiBotConfig config)
         {
             if (string.IsNullOrEmpty(config.Token))
             {
                 throw new ArgumentException("Token is required", nameof(config.Token));
             }
-
-            _config = config;
-            ServiceProvider = serviceProvider;
-            Key = key;
 
             var botClientOptions = new TelegramBotClientOptions(config.Token)
             {
@@ -67,9 +77,7 @@ namespace Telegami
                 RetryThreshold = config.RetryThreshold
             };
 
-            Client = new TelegramBotClient(botClientOptions);
-
-            SessionsProvider = serviceProvider.GetKeyedService<ITelegamiSessionsProvider>(key) ?? new InMemoryTelegamiSessionsProvider();
+            return new TelegramBotClient(botClientOptions);
         }
 
         public string Key { get; }
@@ -97,22 +105,18 @@ namespace Telegami
                 return;
             }
 
-            BotUser = await Client.GetMe();
-
-            // default middlewares
-            // _pipelineBuilder.Use(() => new TelegamiSessionMiddleware(SessionsProvider));
-            _pipelineBuilder.Use(() => new MessageHandlerMiddleware(_messagesHandler, _scenesManager));
-
-            _pipeline = _pipelineBuilder.Build();
-
-            // if (Client is InternalTelegramBotClient internalClient)
-            // {
-            //     internalClient.OnMessageSend += TelegramBotClientOnOnMessageSend;
-            // }
-            Client.StartReceiving(UpdateHandler, ErrorHandler);
+            BuildPipeline(await Client.GetMe());
+            Client.StartReceiving((_, update, token) => ProcessUpdateAsync(update, token), ErrorHandler);
         }
 
-        private async Task UpdateHandler(ITelegramBotClient client, Update update, CancellationToken cancellationToken)
+        internal void BuildPipeline(User botUser)
+        {
+            BotUser = botUser;
+            _pipelineBuilder.Use(() => new MessageHandlerMiddleware(_messagesHandler, _scenesManager));
+            _pipeline = _pipelineBuilder.Build();
+        }
+
+        internal async Task ProcessUpdateAsync(Update update, CancellationToken cancellationToken = default)
         {
             if (_config.IgnoreEditUpdates)
             {
@@ -126,13 +130,13 @@ namespace Telegami
             }
 
             var message = update.ResolveMessage();
-            if (message == null || message.From == null)
+            if (message == null || (update.CallbackQuery?.From ?? message.From) == null)
             {
                 // No message to handle, so we can skip this update
                 return;
             }
 
-            if (_config.MessageTimeout > TimeSpan.Zero)
+            if (update.CallbackQuery == null && _config.MessageTimeout > TimeSpan.Zero)
             {
                 var age = DateTime.UtcNow - message.Date;
                 if (age > _config.MessageTimeout)
@@ -191,7 +195,7 @@ namespace Telegami
                 }
                 finally
                 {
-                    await SessionsProvider.SetAsync(key, session);
+                    await SessionsProvider.SetAsync(key, messageContext.Session);
                 }
             }
             catch (Exception e)

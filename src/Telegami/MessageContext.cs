@@ -17,7 +17,7 @@ public sealed class MessageContext
 
     public Message Message { get; }
 
-    public User From => Message.From!;
+    public User From => Update.CallbackQuery?.From ?? Message.From!;
 
     public Chat Chat => Message.Chat;
 
@@ -291,6 +291,7 @@ public sealed class MessageContext
     /// <summary>
     /// Send long text message(more then 4096 chars) to the current chat.
     /// </summary>
+    /// <remarks>Each chunk must contain complete HTML or Markdown markup when a parse mode is used.</remarks>
     /// <param name="text"></param>
     /// <param name="parseMode"></param>
     /// <param name="replyMarkup"></param>
