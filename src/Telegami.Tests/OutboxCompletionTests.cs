@@ -184,12 +184,14 @@ public class OutboxCompletionTests
             using (var writer = new LiteDBOutboxStore(path))
             {
                 await writer.EnqueueAsync(legacy, OutboxContent.Snapshot(new(1, "legacy")), null, Ct);
-                await writer.EnqueueAsync(topic, OutboxContent.Snapshot(OutboxMessage.FromText(2, "channel", directMessagesTopicId: directId)), null, Ct);
+                var channelMessage = OutboxMessage.FromText(2, "channel", directMessagesTopicId: directId)
+                    with { DisableWebPagePreview = true };
+                await writer.EnqueueAsync(topic, OutboxContent.Snapshot(channelMessage), null, Ct);
                 await writer.EnqueueAsync(interrupted, OutboxContent.Snapshot(OutboxMessage.FromText(3, "forum", 17)), null, Ct);
                 var reserved = (await writer.ReserveAsync(3, DateTimeOffset.UtcNow, Ct)).Attempt!.Status;
                 await writer.SaveAsync(reserved with { State = OutboxState.Sending }, null, Ct);
             }
-            // Existing databases have neither topic field in the payload or the receipt.
+            // Recreate a job written before topic IDs and link preview settings were supported.
             using (var db = new LiteDatabase(path))
             {
                 var jobs = db.GetCollection("jobs");
@@ -199,6 +201,7 @@ public class OutboxCompletionTests
                     var json = JsonNode.Parse(row[field].AsString)!.AsObject();
                     json.Remove("MessageThreadId");
                     json.Remove("DirectMessagesTopicId");
+                    json.Remove("DisableWebPagePreview");
                     row[field] = json.ToJsonString();
                 }
                 jobs.Update(row);
@@ -222,7 +225,10 @@ public class OutboxCompletionTests
                     var oldRequest = Assert.Single(client.Messages, r => r.Text == "legacy");
                     Assert.Null(oldRequest.MessageThreadId);
                     Assert.Null(oldRequest.DirectMessagesTopicId);
-                    Assert.Equal(directId, Assert.Single(client.Messages, r => r.Text == "channel").DirectMessagesTopicId);
+                    Assert.Null(oldRequest.LinkPreviewOptions);
+                    var channelRequest = Assert.Single(client.Messages, r => r.Text == "channel");
+                    Assert.Equal(directId, channelRequest.DirectMessagesTopicId);
+                    Assert.True(channelRequest.LinkPreviewOptions?.IsDisabled);
                 }
                 finally { await outbox.StopAsync(); }
             }

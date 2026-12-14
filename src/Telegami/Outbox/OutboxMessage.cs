@@ -32,6 +32,8 @@ public sealed record OutboxMessage(long ChatId, string? Text = null)
     public string? FilePath { get; init; }
     /// <summary>Formatting mode for the text or caption.</summary>
     public ParseMode ParseMode { get; init; }
+    /// <summary>Set to true to disable link previews in this text message.</summary>
+    public bool DisableWebPagePreview { get; init; }
     /// <summary>Inline keyboard captured when the message is enqueued.</summary>
     public InlineKeyboardMarkup? Buttons { get; init; }
     /// <summary>Negative chat IDs use group pacing by default. Set false for a known channel.</summary>
@@ -99,6 +101,8 @@ public sealed record OutboxMessage(long ChatId, string? Text = null)
 public sealed record OutboxContent(long ChatId, bool IsGroup, OutboxMessageKind Kind, string? Text,
     ParseMode ParseMode, string? KeyboardJson, string? FileId, string? Url, string? FileName)
 {
+    /// <inheritdoc cref="OutboxMessage.DisableWebPagePreview"/>
+    public bool DisableWebPagePreview { get; init; }
     /// <inheritdoc cref="OutboxMessage.MessageThreadId"/>
     public int? MessageThreadId { get; init; }
     /// <inheritdoc cref="OutboxMessage.DirectMessagesTopicId"/>
@@ -147,7 +151,11 @@ public sealed record OutboxContent(long ChatId, bool IsGroup, OutboxMessageKind 
         }
         return new(message.ChatId, message.IsGroup ?? message.ChatId < 0, message.Kind, message.Text,
             message.ParseMode, keyboard, fileId, url, fileName)
-        { MessageThreadId = message.MessageThreadId, DirectMessagesTopicId = message.DirectMessagesTopicId };
+        {
+            DisableWebPagePreview = message.DisableWebPagePreview,
+            MessageThreadId = message.MessageThreadId,
+            DirectMessagesTopicId = message.DirectMessagesTopicId
+        };
     }
 
     internal async Task<int> SendAsync(ITelegramBotClient client, Stream? upload, CancellationToken ct)
@@ -155,8 +163,9 @@ public sealed record OutboxContent(long ChatId, bool IsGroup, OutboxMessageKind 
         var buttons = KeyboardJson == null ? null :
             JsonSerializer.Deserialize<InlineKeyboardMarkup>(KeyboardJson, JsonBotAPI.Options);
         if (Kind == OutboxMessageKind.Text)
-            return (await client.SendMessage(ChatId, Text!, ParseMode, replyMarkup: buttons, messageThreadId: MessageThreadId,
-                directMessagesTopicId: DirectMessagesTopicId, cancellationToken: ct)).Id;
+            return (await client.SendMessage(ChatId, Text!, ParseMode, replyMarkup: buttons,
+                linkPreviewOptions: DisableWebPagePreview ? LinkPreviewOptions.Disabled : null,
+                messageThreadId: MessageThreadId, directMessagesTopicId: DirectMessagesTopicId, cancellationToken: ct)).Id;
 
         InputFile file = upload != null ? InputFile.FromStream(upload, FileName) :
             FileId != null ? InputFile.FromFileId(FileId) : InputFile.FromUri(Url!);

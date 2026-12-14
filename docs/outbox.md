@@ -21,7 +21,9 @@ await bots.LaunchAsync();
 
 foreach (long chatId in subscribers)
 {
-    Guid jobId = await bot.Outbox.EnqueueAsync(OutboxMessage.FromText(chatId, "Your report is ready."), ct);
+    var report = OutboxMessage.FromText(chatId, "Your report is ready: https://example.org/report")
+        with { DisableWebPagePreview = true };
+    Guid jobId = await bot.Outbox.EnqueueAsync(report, ct);
     // Keep jobId to look up or await delivery later.
 }
 
@@ -39,6 +41,8 @@ static void Configure(OutboxOptions options)
 `EnqueueAsync` acknowledges storage. The dispatcher starts at `LaunchAsync`. A `Sent` receipt includes the message ID returned by Telegram. Disposing the bot or its DI provider stops dispatch and settles active attempts. An in-memory queue and its receipts live for the lifetime of the process. LiteDB retains terminal receipts and releases completed payloads and attachments.
 
 ## Files, formatting and topics
+
+Set `DisableWebPagePreview` on a text message to suppress its link preview. By default, Telegram decides whether to show a preview.
 
 ```csharp
 var document = OutboxMessage.DocumentFromFile(chatId, reportPath, caption: "December report");

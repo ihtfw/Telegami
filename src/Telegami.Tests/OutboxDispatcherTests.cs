@@ -15,6 +15,28 @@ public class OutboxDispatcherTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisablesLinkPreviewsPerTextMessage(bool durable)
+    {
+        using var fixture = new OutboxTestStore(durable);
+        var client = new RecordingClient();
+        var outbox = new MessageOutbox(fixture.Store, new() { ChatInterval = TimeSpan.Zero }, client);
+        try
+        {
+            var message = OutboxMessage.FromText(1, "https://example.org/report");
+            await outbox.EnqueueAsync(message with { DisableWebPagePreview = true }, Ct);
+            var last = await outbox.EnqueueAsync(message, Ct);
+            await outbox.StartAsync();
+            await outbox.WaitForCompletionAsync(last, Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            Assert.Collection(client.Messages,
+                disabled => Assert.True(disabled.LinkPreviewOptions?.IsDisabled),
+                standard => Assert.Null(standard.LinkPreviewOptions));
+        }
+        finally { await outbox.StopAsync(); }
+    }
+
     [Fact]
     public async Task FloodWaitClampsCustomPolicyAndPausesEveryChat()
     {
