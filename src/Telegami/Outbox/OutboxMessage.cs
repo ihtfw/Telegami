@@ -158,29 +158,29 @@ public sealed record OutboxContent(long ChatId, bool IsGroup, OutboxMessageKind 
         };
     }
 
-    internal async Task<int> SendAsync(ITelegramBotClient client, Stream? upload, CancellationToken ct)
+    internal async Task<Message> SendAsync(ITelegramBotClient client, Stream? upload, CancellationToken ct)
     {
         var buttons = KeyboardJson == null ? null :
             JsonSerializer.Deserialize<InlineKeyboardMarkup>(KeyboardJson, JsonBotAPI.Options);
         if (Kind == OutboxMessageKind.Text)
-            return (await client.SendMessage(ChatId, Text!, ParseMode, replyMarkup: buttons,
+            return await client.SendMessage(ChatId, Text!, ParseMode, replyMarkup: buttons,
                 linkPreviewOptions: DisableWebPagePreview ? LinkPreviewOptions.Disabled : null,
-                messageThreadId: MessageThreadId, directMessagesTopicId: DirectMessagesTopicId, cancellationToken: ct)).Id;
+                messageThreadId: MessageThreadId, directMessagesTopicId: DirectMessagesTopicId, cancellationToken: ct).ConfigureAwait(false);
 
         InputFile file = upload != null ? InputFile.FromStream(upload, FileName) :
             FileId != null ? InputFile.FromFileId(FileId) : InputFile.FromUri(Url!);
-        var message = Kind switch
+        var response = Kind switch
         {
-            OutboxMessageKind.Photo => await client.SendPhoto(ChatId, file, Text, ParseMode, replyMarkup: buttons,
+            OutboxMessageKind.Photo => client.SendPhoto(ChatId, file, Text, ParseMode, replyMarkup: buttons,
                 messageThreadId: MessageThreadId, directMessagesTopicId: DirectMessagesTopicId, cancellationToken: ct),
-            OutboxMessageKind.Audio => await client.SendAudio(ChatId, file, Text, ParseMode, replyMarkup: buttons,
+            OutboxMessageKind.Audio => client.SendAudio(ChatId, file, Text, ParseMode, replyMarkup: buttons,
                 messageThreadId: MessageThreadId, directMessagesTopicId: DirectMessagesTopicId, cancellationToken: ct),
-            OutboxMessageKind.Video => await client.SendVideo(ChatId, file, Text, ParseMode, replyMarkup: buttons,
+            OutboxMessageKind.Video => client.SendVideo(ChatId, file, Text, ParseMode, replyMarkup: buttons,
                 messageThreadId: MessageThreadId, directMessagesTopicId: DirectMessagesTopicId, cancellationToken: ct),
-            OutboxMessageKind.Document => await client.SendDocument(ChatId, file, Text, ParseMode, replyMarkup: buttons,
+            OutboxMessageKind.Document => client.SendDocument(ChatId, file, Text, ParseMode, replyMarkup: buttons,
                 messageThreadId: MessageThreadId, directMessagesTopicId: DirectMessagesTopicId, cancellationToken: ct),
             _ => throw new InvalidOperationException($"Unsupported message kind: {Kind}.")
         };
-        return message.Id;
+        return await response.ConfigureAwait(false);
     }
 }

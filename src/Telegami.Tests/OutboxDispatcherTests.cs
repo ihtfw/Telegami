@@ -11,6 +11,12 @@ using Telegram.Bot.Types.ReplyMarkups;
 
 namespace Telegami.Tests;
 
+internal sealed class OutboxTestClient(Func<object, CancellationToken, Task<Message>> send) : TelegramBotClient("123:local-test")
+{
+    public override async Task<TResponse> SendRequest<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
+        => (TResponse)(object)await send(request, cancellationToken);
+}
+
 public class OutboxDispatcherTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -42,11 +48,11 @@ public class OutboxDispatcherTests
     {
         var clock = new ManualClock();
         var calls = new ConcurrentQueue<(string Text, DateTimeOffset Time)>();
-        var client = new Client((request, _) =>
+        var client = new OutboxTestClient((request, _) =>
         {
             calls.Enqueue((((SendMessageRequest)request).Text, clock.GetUtcNow()));
             if (calls.Count == 1) throw new ApiRequestException("Flood control", 429, new ResponseParameters { RetryAfter = 5 });
-            return Task.FromResult(87);
+            return Task.FromResult(new Message { Id = 87, Chat = TestBot.Chat });
         });
         var outbox = new MessageOutbox(new InMemoryOutboxStore(), new()
         {
@@ -78,12 +84,13 @@ public class OutboxDispatcherTests
     {
         var clock = new ManualClock();
         var calls = new ConcurrentQueue<(string Text, DateTimeOffset Time)>();
-        var upload = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var client = new Client((request, token) =>
+        var response = new Message { Id = 1, Chat = TestBot.Chat };
+        var upload = new TaskCompletionSource<Message>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new OutboxTestClient((request, token) =>
         {
             var text = request is SendDocumentRequest ? "upload" : ((SendMessageRequest)request).Text;
             calls.Enqueue((text, clock.GetUtcNow()));
-            return text == "upload" ? upload.Task.WaitAsync(token) : Task.FromResult(1);
+            return text == "upload" ? upload.Task.WaitAsync(token) : Task.FromResult(response);
         });
         var outbox = new MessageOutbox(new InMemoryOutboxStore(), new()
         {
@@ -98,7 +105,7 @@ public class OutboxDispatcherTests
             await outbox.StartAsync();
             await UntilAsync(() => Task.FromResult(calls.Count >= 3), clock);
             Assert.Equal(new[] { "upload", "private", "private next" }, calls.Select(c => c.Text));
-            upload.SetResult(1);
+            upload.SetResult(response);
             await UntilAsync(() => Task.FromResult(calls.Count == 4), clock);
             var timestamps = calls.Select(c => c.Time).ToArray();
             for (var i = 1; i < timestamps.Length; i++)
@@ -118,29 +125,30 @@ public class OutboxDispatcherTests
         var store = fixture.Store;
         var clock = new ManualClock();
         var failures = new ConcurrentQueue<OutboxStatus?>();
-        var waits = new Dictionary<Guid, Task<OutboxStatus>>();
+        var waits = new Dictionary<OutboxState, Task<OutboxSendResult>>();
         var outbox = new MessageOutbox(store, new()
         {
             Clock = clock,
             OnFailedAsync = async status =>
             {
                 // The callback can await a waiter that subscribed before dispatch.
-                await waits[status.Id].WaitAsync(TimeSpan.FromSeconds(5), Ct);
+                await waits[status.State].WaitAsync(TimeSpan.FromSeconds(5), Ct);
                 failures.Enqueue(await store.GetStatusAsync(status.Id, Ct));
                 throw new InvalidOperationException("Application callback failed");
             }
-        }, new Client((request, _) => ((SendMessageRequest)request).Text switch
+        }, new OutboxTestClient((request, _) => ((SendMessageRequest)request).Text switch
         {
             "blocked" => throw new ApiRequestException("Blocked", 403),
             "timeout" => throw new TimeoutException("Lost response"),
-            _ => Task.FromResult(123)
+            _ => Task.FromResult(new Message { Id = 123, Chat = TestBot.Chat })
         }));
         try
         {
-            var blocked = await outbox.EnqueueAsync(OutboxMessage.FromText(1, "blocked", messageThreadId: 7), Ct);
-            var timeout = await outbox.EnqueueAsync(OutboxMessage.FromText(1, "timeout", messageThreadId: 8), Ct);
-            foreach (var id in new[] { blocked, timeout }) waits.Add(id, outbox.WaitForCompletionAsync(id, Ct));
             IMessageOutbox api = outbox;
+            var blocked = api.EnqueueAndWaitForResultAsync(OutboxMessage.FromText(1, "blocked", messageThreadId: 7), Ct);
+            var timeout = api.EnqueueAndWaitForResultAsync(OutboxMessage.FromText(1, "timeout", messageThreadId: 8), Ct);
+            waits.Add(OutboxState.Failed, blocked);
+            waits.Add(OutboxState.Unknown, timeout);
             var good = api.EnqueueAndWaitAsync(new(1, "delivered"), Ct);
             await outbox.StartAsync();
             await UntilAsync(() => Task.FromResult(good.IsCompleted), clock);
@@ -148,10 +156,12 @@ public class OutboxDispatcherTests
             Assert.Equal(OutboxState.Sent, sent.State);
             Assert.Equal(123, sent.TelegramMessageId);
             Assert.Equal(sent, await api.WaitForCompletionAsync(sent.Id, Ct));
-            Assert.Equal(failures.ToArray(), await Task.WhenAll(waits[blocked], waits[timeout]));
-            Assert.Equal(new[] { blocked, timeout }, failures.Select(s => s!.Id));
+            var results = await Task.WhenAll(blocked, timeout);
+            Assert.All(results, result => Assert.Null(result.Message));
+            Assert.Equal(results.Select(r => r.Status), failures.ToArray());
             Assert.Equal(new[] { OutboxState.Failed, OutboxState.Unknown }, failures.Select(s => s!.State));
             Assert.Equal(403, failures.First()!.TelegramErrorCode);
+            Assert.Equal("Blocked", failures.First()!.Error);
             Assert.Equal("Lost response", failures.Last()!.Error);
             Assert.Equal(new int?[] { 7, 8 }, failures.Select(s => s!.MessageThreadId));
         }
@@ -176,7 +186,8 @@ public class OutboxDispatcherTests
             var seen = new ConcurrentQueue<object>();
             var receivedBytes = new MemoryStream();
             var documentAttempts = 0;
-            var outbox = new MessageOutbox(store, new() { Clock = clock }, new Client(async (request, token) =>
+            var responses = new List<Message>();
+            var outbox = new MessageOutbox(store, new() { Clock = clock }, new OutboxTestClient(async (request, token) =>
             {
                 seen.Enqueue(request);
                 if (request is SendDocumentRequest { Document: InputFileStream file })
@@ -185,26 +196,34 @@ public class OutboxDispatcherTests
                     if (++documentAttempts == 1)
                         throw new ApiRequestException("Flood", 429, new ResponseParameters { RetryAfter = 1 });
                 }
-                return 42;
+                var response = new Message { Id = 42 + responses.Count, Chat = TestBot.Chat };
+                responses.Add(response);
+                return response;
             }));
             try
             {
-                await outbox.EnqueueAsync(OutboxMessage.FromText(1, "*hello*", threadId, directId) with { ParseMode = ParseMode.MarkdownV2,
+                var text = outbox.EnqueueAndWaitForResultAsync(OutboxMessage.FromText(1, "*hello*", threadId, directId) with { ParseMode = ParseMode.MarkdownV2,
                     Buttons = new InlineKeyboardMarkup(InlineKeyboardButton.WithCallbackData("Next", "go")) }, Ct);
-                await outbox.EnqueueAsync(OutboxMessage.Photo(1, "photo-id", "photo", threadId, directId), Ct);
-                await outbox.EnqueueAsync(OutboxMessage.Video(1, "https://example.org/v.mp4", "video", threadId, directId), Ct);
-                await outbox.EnqueueAsync(OutboxMessage.Audio(1, "audio-id", "audio", threadId, directId), Ct);
-                Guid document;
-                using (var stream = new MemoryStream([1, 2, 3]))
-                    document = await outbox.EnqueueAsync(OutboxMessage.Document(1, InputFile.FromStream(stream, "report.bin"),
-                        "doc", threadId, directId), Ct);
-                var waiting = outbox.WaitForCompletionAsync(document, Ct);
+                var photo = outbox.EnqueueAndWaitForResultAsync(OutboxMessage.Photo(1, "photo-id", "photo", threadId, directId), Ct);
+                var video = outbox.EnqueueAndWaitForResultAsync(OutboxMessage.Video(1, "https://example.org/v.mp4", "video", threadId, directId), Ct);
+                var audio = outbox.EnqueueAndWaitForResultAsync(OutboxMessage.Audio(1, "audio-id", "audio", threadId, directId), Ct);
+                using var stream = new MemoryStream([1, 2, 3]);
+                var document = outbox.EnqueueAndWaitForResultAsync(OutboxMessage.Document(1, InputFile.FromStream(stream, "report.bin"),
+                    "doc", threadId, directId), Ct);
+                var deliveries = Task.WhenAll(text, photo, video, audio, document);
                 await outbox.StartAsync();
-                await UntilAsync(async () => (await outbox.GetStatusAsync(document, Ct))?.NextAttemptAt != null, clock);
-                Assert.False(waiting.IsCompleted);
-                await UntilAsync(() => Task.FromResult(waiting.IsCompleted), clock);
-                var receipt = await waiting;
-                Assert.Equal(OutboxState.Sent, receipt.State);
+                await UntilAsync(() => Task.FromResult(seen.OfType<SendDocumentRequest>().Any()), clock);
+                Assert.False(document.IsCompleted);
+                await UntilAsync(() => Task.FromResult(deliveries.IsCompleted), clock);
+                var results = await deliveries;
+                Assert.Equal(results.Length, responses.Count);
+                for (var i = 0; i < results.Length; i++)
+                {
+                    Assert.Same(responses[i], results[i].Message);
+                    Assert.Equal(OutboxState.Sent, results[i].Status.State);
+                    Assert.Equal(responses[i].Id, results[i].Status.TelegramMessageId);
+                }
+                var receipt = (await document).Status;
                 Assert.Equal((threadId, directId), (receipt.MessageThreadId, receipt.DirectMessagesTopicId));
                 Assert.Equal(2, receipt.Attempts);
                 Assert.All(seen, request => Assert.Equal((threadId, directId), GetTopic(request)));
@@ -232,12 +251,6 @@ public class OutboxDispatcherTests
         SendDocumentRequest r => (r.MessageThreadId, r.DirectMessagesTopicId),
         _ => throw new ArgumentException("Unexpected send request.", nameof(request))
     };
-
-    private sealed class Client(Func<object, CancellationToken, Task<int>> send) : TelegramBotClient("123:local-test")
-    {
-        public override async Task<TResponse> SendRequest<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
-            => (TResponse)(object)new Message { Id = await send(request, cancellationToken), Chat = TestBot.Chat };
-    }
 
     private static async Task UntilAsync(Func<Task<bool>> condition, ManualClock? clock = null)
     {

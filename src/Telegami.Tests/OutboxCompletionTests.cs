@@ -2,6 +2,9 @@ using System.Text.Json.Nodes;
 using LiteDB;
 using Telegami.Outbox;
 using Telegami.Outbox.LiteDB;
+using Telegram.Bot.Requests;
+using Telegram.Bot.Types;
+using Telegram.Bot.Types.Enums;
 
 namespace Telegami.Tests;
 
@@ -68,12 +71,14 @@ public class OutboxCompletionTests
             using var cancel = new CancellationTokenSource();
             IMessageOutbox api = outbox;
             var combined = api.EnqueueAndWaitAsync(new(2, "accepted"), cancel.Token);
+            var resultWait = api.EnqueueAndWaitForResultAsync(new(2, "accepted for result"), cancel.Token);
             var first = outbox.WaitForCompletionAsync(id, Ct);
             var cancelled = outbox.WaitForCompletionAsync(id, cancel.Token);
             var second = outbox.WaitForCompletionAsync(id, Ct);
             await cancel.CancelAsync();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => combined);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resultWait);
             Assert.False(first.IsCompleted);
             Assert.False(second.IsCompleted);
             await outbox.StartAsync();
@@ -84,7 +89,8 @@ public class OutboxCompletionTests
             // A sentinel in the same chat confirms the cancelled combined call still delivered once.
             await api.EnqueueAndWaitAsync(new(2, "after accepted"), Ct).WaitAsync(Timeout, Ct);
             Assert.Single(client.Messages, m => m.Text == "hello");
-            Assert.Equal(new[] { "accepted", "after accepted" }, client.Messages.Where(m => m.Text != "hello").Select(m => m.Text));
+            Assert.Equal(new[] { "accepted", "accepted for result", "after accepted" },
+                client.Messages.Where(m => m.Text != "hello").Select(m => m.Text));
         }
         finally { await outbox.StopAsync(); }
     }
@@ -98,9 +104,13 @@ public class OutboxCompletionTests
         var outbox = new MessageOutbox(fixture.Store, new(), new RecordingClient());
         var id = await outbox.EnqueueAsync(new(1, "pending"), Ct);
         var waiting = outbox.WaitForCompletionAsync(id, Ct);
+        var resultWait = outbox.EnqueueAndWaitForResultAsync(new(2, "also pending"), Ct);
         await outbox.StopAsync().WaitAsync(Timeout, Ct);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resultWait);
         Assert.Equal(OutboxState.Pending, (await fixture.Store.GetStatusAsync(id, Ct))?.State);
+        Assert.Contains(2L, (await fixture.Store.RecoverAsync(Ct)).PendingChats);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => outbox.EnqueueAndWaitForResultAsync(new(3, "closed"), Ct));
     }
 
     [Fact]
@@ -109,6 +119,8 @@ public class OutboxCompletionTests
         var id = Guid.NewGuid();
         var fallback = new PollingOutbox(id);
         IMessageOutbox api = fallback;
+        await Assert.ThrowsAsync<NotSupportedException>(() => api.EnqueueAndWaitForResultAsync(new(1, "unsupported"), Ct));
+        Assert.Equal(0, fallback.Enqueues);
         var receipt = await api.EnqueueAndWaitAsync(new(1, "hello"), Ct).WaitAsync(Timeout, Ct);
         Assert.Equal(OutboxState.Sent, receipt.State);
         Assert.Equal(id, receipt.Id);
@@ -119,7 +131,12 @@ public class OutboxCompletionTests
     private sealed class PollingOutbox(Guid id) : IMessageOutbox
     {
         public int Reads { get; private set; }
-        public Task<Guid> EnqueueAsync(OutboxMessage message, CancellationToken cancellationToken) => Task.FromResult(id);
+        public int Enqueues { get; private set; }
+        public Task<Guid> EnqueueAsync(OutboxMessage message, CancellationToken cancellationToken)
+        {
+            Enqueues++;
+            return Task.FromResult(id);
+        }
         public Task<OutboxStatus?> GetStatusAsync(Guid jobId, CancellationToken cancellationToken) =>
             Task.FromResult<OutboxStatus?>(jobId == id ? new(id, 1, ++Reads == 1 ? OutboxState.Pending : OutboxState.Sent) : null);
     }
@@ -127,48 +144,149 @@ public class OutboxCompletionTests
     [Fact]
     public async Task CompletionDuringAnOutstandingStatusReadIsNotLost()
     {
-        var store = new DelayedStatusStore();
+        Guid holdId = default;
+        var pendingRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new ControlledStore
+        {
+            AfterRead = async (status, ct) =>
+            {
+                if (status?.Id != holdId) return;
+                pendingRead.SetResult();
+                await release.Task.WaitAsync(ct);
+            }
+        };
         var outbox = new MessageOutbox(store, new() { ChatInterval = TimeSpan.Zero }, new RecordingClient());
         try
         {
-            store.HoldId = await outbox.EnqueueAsync(new(1, "first"), Ct);
+            holdId = await outbox.EnqueueAsync(new(1, "first"), Ct);
             var next = await outbox.EnqueueAsync(new(1, "second"), Ct);
-            var waiting = outbox.WaitForCompletionAsync(store.HoldId, Ct);
-            await store.PendingRead.Task.WaitAsync(Timeout, Ct);
+            var waiting = outbox.WaitForCompletionAsync(holdId, Ct);
+            await pendingRead.Task.WaitAsync(Timeout, Ct);
             await outbox.StartAsync();
             await outbox.WaitForCompletionAsync(next, Ct).WaitAsync(Timeout, Ct);
             // Both terminal notifications have already happened. Return the stale Pending snapshot.
-            store.Release.TrySetResult();
+            release.TrySetResult();
             Assert.Equal(OutboxState.Sent, (await waiting.WaitAsync(Timeout, Ct)).State);
         }
-        finally { store.Release.TrySetResult(); await outbox.StopAsync(); }
+        finally { release.TrySetResult(); await outbox.StopAsync(); }
     }
 
-    private sealed class DelayedStatusStore : IMessageOutboxStore
+    [Fact]
+    public async Task IdenticalMessagesGetTheirOwnTelegramResponseEvenWhenDeliveryPrecedesEnqueueReturn()
+    {
+        var published = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new ControlledStore
+        {
+            AfterEnqueue = (id, ct) => published.TrySetResult(id) ? release.Task.WaitAsync(ct) : Task.CompletedTask
+        };
+        var date = new DateTime(2024, 12, 1, 13, 30, 0, DateTimeKind.Utc);
+        var firstResponse = new Message { Id = 51, Text = "Report ready", Chat = TestBot.Chat, Date = date };
+        var secondResponse = new Message { Id = 52, Text = "Report ready", Chat = TestBot.Chat, Date = date.AddMinutes(1) };
+        var responses = new Queue<Message>([firstResponse, secondResponse]);
+        var outbox = new MessageOutbox(store, new() { ChatInterval = TimeSpan.Zero }, new OutboxTestClient((request, _) =>
+        {
+            var send = Assert.IsType<SendMessageRequest>(request);
+            Assert.Equal("<b>Report ready</b>", send.Text);
+            Assert.Equal(ParseMode.Html, send.ParseMode);
+            return Task.FromResult(responses.Dequeue());
+        }));
+        try
+        {
+            await outbox.StartAsync();
+            var message = OutboxMessage.FromText(TestBot.Chat.Id, "<b>Report ready</b>") with { ParseMode = ParseMode.Html, IsGroup = false };
+            var first = outbox.EnqueueAndWaitForResultAsync(message, Ct);
+            var firstId = await published.Task.WaitAsync(Timeout, Ct);
+            // The second enqueue wakes this chat while the first enqueue is still returning from storage.
+            var second = await outbox.EnqueueAndWaitForResultAsync(message, Ct).WaitAsync(Timeout, Ct);
+            Assert.NotEqual(firstId, second.Status.Id);
+            Assert.Same(secondResponse, second.Message);
+            Assert.Equal(secondResponse.Id, second.Status.TelegramMessageId);
+            var saved = await outbox.GetStatusAsync(firstId, Ct);
+            Assert.Equal(OutboxState.Sent, saved?.State);
+            Assert.False(first.IsCompleted);
+            release.SetResult();
+            var result = await first.WaitAsync(Timeout, Ct);
+            Assert.Equal(saved, result.Status);
+            Assert.NotNull(result.Message);
+            Assert.Same(firstResponse, result.Message);
+            Assert.Equal("Report ready", result.Message.Text);
+            Assert.Equal(date, result.Message.Date);
+            Assert.Equal(result.Message.Id, result.Status.TelegramMessageId);
+        }
+        finally { release.TrySetResult(); await outbox.StopAsync(); }
+    }
+
+    [Fact]
+    public async Task RetryingTerminalSaveKeepsTheOriginalResponseAndSendsOnlyOnce()
+    {
+        var retry = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sentWrites = 0;
+        var store = new ControlledStore
+        {
+            BeforeSave = (status, ct) =>
+            {
+                if (status.State != OutboxState.Sent) return Task.CompletedTask;
+                if (++sentWrites == 1) throw new IOException("Receipt write failed");
+                retry.TrySetResult(status.Id);
+                return release.Task.WaitAsync(ct);
+            }
+        };
+        var sends = 0;
+        var response = new Message { Id = 17, Chat = TestBot.Chat };
+        var outbox = new MessageOutbox(store, new(), new OutboxTestClient((_, _) =>
+        {
+            sends++;
+            return Task.FromResult(response);
+        }));
+        try
+        {
+            await outbox.StartAsync();
+            var waiting = outbox.EnqueueAndWaitForResultAsync(new(1, "hello"), Ct);
+            var id = await retry.Task.WaitAsync(Timeout, Ct);
+            Assert.Equal(OutboxState.Sending, (await outbox.GetStatusAsync(id, Ct))?.State);
+            Assert.False(waiting.IsCompleted);
+            release.SetResult();
+            var result = await waiting.WaitAsync(Timeout, Ct);
+            Assert.Same(response, result.Message);
+            Assert.Equal(response.Id, result.Status.TelegramMessageId);
+            Assert.Equal(1, result.Status.Attempts);
+            Assert.Equal(result.Status, await outbox.GetStatusAsync(id, Ct));
+            Assert.Equal(2, sentWrites);
+            Assert.Equal(1, sends);
+        }
+        finally { release.TrySetResult(); await outbox.StopAsync(); }
+    }
+
+    private sealed class ControlledStore : IMessageOutboxStore
     {
         private readonly InMemoryOutboxStore _store = new();
-        public Guid HoldId;
-        public readonly TaskCompletionSource PendingRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Func<Guid, CancellationToken, Task>? AfterEnqueue { get; init; }
+        public Func<OutboxStatus?, CancellationToken, Task>? AfterRead { get; init; }
+        public Func<OutboxStatus, CancellationToken, Task>? BeforeSave { get; init; }
 
         public async Task<OutboxStatus?> GetStatusAsync(Guid id, CancellationToken ct)
         {
             var snapshot = await _store.GetStatusAsync(id, ct);
-            if (id == HoldId)
-            {
-                PendingRead.SetResult();
-                await Release.Task.WaitAsync(ct);
-            }
+            if (AfterRead != null) await AfterRead(snapshot, ct);
             return snapshot;
         }
-        public Task EnqueueAsync(Guid id, OutboxContent content, Stream? upload, CancellationToken ct) =>
-            _store.EnqueueAsync(id, content, upload, ct);
+        public async Task EnqueueAsync(Guid id, OutboxContent content, Stream? upload, CancellationToken ct)
+        {
+            await _store.EnqueueAsync(id, content, upload, ct);
+            if (AfterEnqueue != null) await AfterEnqueue(id, ct);
+        }
         public Task<OutboxRecovery> RecoverAsync(CancellationToken ct) => _store.RecoverAsync(ct);
         public Task<OutboxReservation> ReserveAsync(long chatId, DateTimeOffset now, CancellationToken ct) =>
             _store.ReserveAsync(chatId, now, ct);
         public Task<Stream> OpenAttachmentAsync(Guid id, CancellationToken ct) => _store.OpenAttachmentAsync(id, ct);
-        public Task SaveAsync(OutboxStatus status, DateTimeOffset? pausedUntil, CancellationToken ct) =>
-            _store.SaveAsync(status, pausedUntil, ct);
+        public async Task SaveAsync(OutboxStatus status, DateTimeOffset? pausedUntil, CancellationToken ct)
+        {
+            if (BeforeSave != null) await BeforeSave(status, ct);
+            await _store.SaveAsync(status, pausedUntil, ct);
+        }
     }
 
     [Fact]

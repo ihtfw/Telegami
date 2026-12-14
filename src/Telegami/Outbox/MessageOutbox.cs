@@ -20,6 +20,7 @@ internal sealed class MessageOutbox(IMessageOutboxStore store, OutboxOptions opt
     private readonly object _admission = new();
     private readonly HashSet<long> _notifications = [];
     private readonly Dictionary<Guid, CompletionWaiters> _waiters = [];
+    private readonly Dictionary<Guid, TaskCompletionSource<OutboxSendResult>> _resultWaiters = [];
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _activeCalls;
     private bool _closed;
@@ -37,18 +38,51 @@ internal sealed class MessageOutbox(IMessageOutboxStore store, OutboxOptions opt
         try
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
-            var content = OutboxContent.Snapshot(message);
-            using var file = message.FilePath == null ? null : File.OpenRead(message.FilePath);
             var id = Guid.NewGuid();
-            await store.EnqueueAsync(id, content, file ?? (message.Attachment as InputFileStream)?.Content, linked.Token)
-                .ConfigureAwait(false);
-            WakeChat(message.ChatId);
+            await EnqueueCoreAsync(id, message, linked.Token).ConfigureAwait(false);
             return id;
         }
         finally
         {
             lock (_admission) ReleaseCall();
         }
+    }
+
+    public async Task<OutboxSendResult> EnqueueAndWaitForResultAsync(OutboxMessage message, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var id = Guid.NewGuid();
+        var waiter = new TaskCompletionSource<OutboxSendResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_admission)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            // A worker already servicing this chat can reserve the job as soon as the store publishes it.
+            _resultWaiters.Add(id, waiter);
+            _activeCalls++;
+        }
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
+            await EnqueueCoreAsync(id, message, linked.Token).ConfigureAwait(false);
+            return await waiter.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_admission)
+            {
+                _resultWaiters.Remove(id);
+                ReleaseCall();
+            }
+        }
+    }
+
+    private async Task EnqueueCoreAsync(Guid id, OutboxMessage message, CancellationToken ct)
+    {
+        var content = OutboxContent.Snapshot(message);
+        using var file = message.FilePath == null ? null : File.OpenRead(message.FilePath);
+        await store.EnqueueAsync(id, content, file ?? (message.Attachment as InputFileStream)?.Content, ct)
+            .ConfigureAwait(false);
+        WakeChat(message.ChatId);
     }
 
     public Task<OutboxStatus?> GetStatusAsync(Guid id, CancellationToken cancellationToken = default)
@@ -91,10 +125,14 @@ internal sealed class MessageOutbox(IMessageOutboxStore store, OutboxOptions opt
         if (--_activeCalls == 0 && _closed) _drained.TrySetResult();
     }
 
-    private void CompleteWaiters(OutboxStatus status)
+    private void CompleteWaiters(OutboxStatus status, Message? message = null)
     {
         lock (_admission)
+        {
             if (_waiters.TryGetValue(status.Id, out var waiters)) waiters.Completion.TrySetResult(status);
+            if (_resultWaiters.TryGetValue(status.Id, out var waiter))
+                waiter.TrySetResult(new(status, status.State == OutboxState.Sent ? message : null));
+        }
     }
 
     internal async Task StartAsync()
@@ -204,12 +242,13 @@ internal sealed class MessageOutbox(IMessageOutboxStore store, OutboxOptions opt
         var status = attempt.Status;
         var chatReady = options.Clock.GetUtcNow();
         DateTimeOffset? pause = null;
+        Message? sentMessage = null;
         var issued = false;
         try
         {
             using var upload = attempt.Content.FileName == null ? null :
                 await store.OpenAttachmentAsync(status.Id, ct).ConfigureAwait(false);
-            Task<int>? response = null;
+            Task<Message>? response = null;
             await _sendGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
@@ -235,8 +274,11 @@ internal sealed class MessageOutbox(IMessageOutboxStore store, OutboxOptions opt
             }
             finally { _sendGate.Release(); }
             if (response != null)
-                status = status with { State = OutboxState.Sent, TelegramMessageId = await response.ConfigureAwait(false),
+            {
+                sentMessage = await response.ConfigureAwait(false);
+                status = status with { State = OutboxState.Sent, TelegramMessageId = sentMessage.Id,
                     Error = null, TelegramErrorCode = null };
+            }
         }
         catch (OperationCanceledException) when (!issued && ct.IsCancellationRequested)
         {
@@ -279,7 +321,7 @@ internal sealed class MessageOutbox(IMessageOutboxStore store, OutboxOptions opt
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             }
         }
-        if (status.IsTerminal) CompleteWaiters(status);
+        if (status.IsTerminal) CompleteWaiters(status, sentMessage);
         if (status.State is OutboxState.Failed or OutboxState.Unknown)
             await NotifyFailureAsync(status).ConfigureAwait(false);
         _events.Writer.TryWrite(new(status.ChatId, Later(chatReady, status.NextAttemptAt ?? chatReady)));

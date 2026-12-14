@@ -72,7 +72,19 @@ if (receipt.State == OutboxState.Sent)
 
 `WaitForCompletionAsync` returns the saved receipt for `Sent`, `Failed` or `Unknown`, including its topic and any delivery error. It returns immediately for a finished job and throws `KeyNotFoundException` for an unknown ID. A scheduled retry keeps the wait open. Each caller can cancel its own wait while the dispatcher continues delivery. Stopping the bot releases outstanding waits.
 
-Use `EnqueueAndWaitAsync` when you need the result in one call. To keep the job ID if the wait is cancelled, use the two calls above.
+Use `EnqueueAndWaitAsync` for the receipt in one call. To keep the job ID if the wait is cancelled, use the two calls above.
+
+Use `EnqueueAndWaitForResultAsync` to save the message as Telegram delivered it. For example, Telegram returns the formatted text and its entities when you send HTML.
+
+```csharp
+var report = OutboxMessage.FromText(chatId, "<b>Report ready</b>")
+    with { ParseMode = Telegram.Bot.Types.Enums.ParseMode.Html };
+var result = await bot.Outbox.EnqueueAndWaitForResultAsync(report, ct);
+if (result.Message is { } message)
+    await SaveDeliveredMessageAsync(result.Status.Id, message, ct);
+```
+
+For `Sent`, `result.Message.Id` matches `result.Status.TelegramMessageId`. For `Failed` or `Unknown`, `result.Message` is null and `result.Status.Error` gives the reason. The full message is available only to this call. A later `GetStatusAsync(result.Status.Id)` returns the stored receipt, including after a restart with LiteDB.
 
 ## Pacing and delivery errors
 

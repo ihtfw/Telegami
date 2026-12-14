@@ -1,3 +1,5 @@
+using Telegram.Bot.Types;
+
 namespace Telegami.Outbox;
 
 /// <summary>Accepts messages for one bot and exposes their delivery status.</summary>
@@ -28,7 +30,18 @@ public interface IMessageOutbox
         var id = await EnqueueAsync(message, ct).ConfigureAwait(false);
         return await WaitForCompletionAsync(id, ct).ConfigureAwait(false);
     }
+
+    /// <summary>Enqueue one message and wait for its saved terminal receipt and Telegram response.
+    /// Cancelling the wait after acceptance leaves delivery running.</summary>
+    /// <exception cref="NotSupportedException">This implementation does not supply Telegram responses.</exception>
+    Task<OutboxSendResult> EnqueueAndWaitForResultAsync(OutboxMessage message, CancellationToken ct = default)
+        => Task.FromException<OutboxSendResult>(new NotSupportedException("This outbox does not supply Telegram responses."));
 }
+
+/// <summary>Terminal delivery receipt and the original Telegram response for this call.</summary>
+/// <param name="Status">The saved Sent, Failed or Unknown receipt.</param>
+/// <param name="Message">The message returned by Telegram for Sent, or null for Failed or Unknown.</param>
+public sealed record OutboxSendResult(OutboxStatus Status, Message? Message);
 
 /// <summary>Current delivery state of an accepted job.</summary>
 public enum OutboxState
