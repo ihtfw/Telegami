@@ -198,6 +198,17 @@ class Person
 
 Check out [Wiki](https://github.com/ihtfw/Telegami/wiki) for more.
 
+## Queued broadcasts
+
+Register `AddInMemoryOutbox()` for an in-process queue, or install `Telegami.Outbox.LiteDB` and call `AddLiteDBOutbox("data/outbox")` to resume queued sends after a restart. [LiteDB provider on NuGet](https://www.nuget.org/packages/Telegami.Outbox.LiteDB/)
+
+```csharp
+var photo = OutboxMessage.Photo(chatId, "photo-id", caption: "Report", messageThreadId: topicId);
+var receipt = await bot.Outbox.EnqueueAndWaitAsync(photo, ct);
+```
+
+For a broadcast, enqueue each message with `EnqueueAsync` and keep its job ID. Use `WaitForCompletionAsync(id, ct)` when you need the delivery result. The queue preserves order within a chat and observes Telegram's retry delay. [Setup and examples](./docs/outbox.md)
+
 ## Running the tests
 
 Install the .NET 10 SDK and the .NET 8 and 9 runtimes, then run this command from the repository root.

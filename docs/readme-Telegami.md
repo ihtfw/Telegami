@@ -30,4 +30,6 @@ await botsManager.LaunchAsync();
 
 That's it! Bot is working and can handle **/start** and **/custom** commands.
 
+For broadcasts, use `AddInMemoryOutbox()` or install `Telegami.Outbox.LiteDB` and call `AddLiteDBOutbox("data/outbox")` for durable storage. Queue text and media with `bot.Outbox.EnqueueAsync` or await a delivery receipt with `EnqueueAndWaitAsync`. [LiteDB provider](https://www.nuget.org/packages/Telegami.Outbox.LiteDB/) · [Outbox setup and examples](https://github.com/ihtfw/Telegami/blob/main/docs/outbox.md)
+
 More information at [GitHub](https://github.com/ihtfw/Telegami)

@@ -4,6 +4,7 @@ using Telegami.Commands;
 using Telegami.Extensions;
 using Telegami.MessageHandlers;
 using Telegami.Middlewares;
+using Telegami.Outbox;
 using Telegami.Scenes;
 using Telegami.Sessions;
 using Telegram.Bot;
@@ -14,13 +15,17 @@ using Telegram.Bot.Types.Enums;
 namespace Telegami
 {
     /// <summary>Receives Telegram updates and dispatches them through middleware, scenes, and registered handlers.</summary>
-    public class TelegamiBot : IMessagesHandler
+    public class TelegamiBot : IMessagesHandler, IDisposable, IAsyncDisposable
     {
         /// <summary>The registration key used when no bot name is supplied.</summary>
         public const string DefaultKey = "default";
 
         // ReSharper disable once NotAccessedField.Local
         private readonly TelegamiBotConfig _config;
+        private readonly MessageOutbox? _outbox;
+        private readonly CancellationTokenSource _stop = new();
+        private readonly SemaphoreSlim _lifecycle = new(1, 1);
+        private Task? _shutdown;
         private readonly ScenesManager _scenesManager = new();
         private readonly MessagesHandler _messagesHandler = new();
         private readonly MiddlewarePipelineBuilder _pipelineBuilder = new();
@@ -37,6 +42,9 @@ namespace Telegami
         /// Original Telegram.Bot client, so you can use it directly if needed. Use with care. 
         /// </summary>
         public ITelegramBotClient Client { get; }
+
+        /// <summary>The explicitly configured outgoing queue for this bot.</summary>
+        public IMessageOutbox Outbox => _outbox ?? throw new InvalidOperationException("Configure an outbox for this bot first.");
 
         /// <summary>Creates a bot with the default registration key and the supplied Telegram token.</summary>
         /// <param name="serviceProvider">The application service provider.</param>
@@ -56,20 +64,27 @@ namespace Telegami
         /// <param name="key">name of the bot inside application, it can be anything</param>
         /// <param name="config"></param>
         public TelegamiBot(IServiceProvider serviceProvider, string key, TelegamiBotConfig config)
-            : this(serviceProvider, key, config, CreateClient(config))
+            : this(serviceProvider, key, config, config.HttpClientFactory?.Invoke())
         {
         }
 
-        internal TelegamiBot(IServiceProvider serviceProvider, string key, TelegamiBotConfig config, ITelegramBotClient client)
+        private TelegamiBot(IServiceProvider services, string key, TelegamiBotConfig config, HttpClient? http)
+            : this(services, key, config, CreateClient(config, http), () => CreateClient(config, http, queued: true)) { }
+
+        internal TelegamiBot(IServiceProvider serviceProvider, string key, TelegamiBotConfig config, ITelegramBotClient client,
+            Func<ITelegramBotClient>? createOutboxClient = null)
         {
             _config = config;
             ServiceProvider = serviceProvider;
             Key = key;
             Client = client;
+            if (serviceProvider.GetKeyedService<IMessageOutboxStore>(key) is { } store)
+                _outbox = new MessageOutbox(store, serviceProvider.GetRequiredKeyedService<OutboxOptions>(key),
+                    createOutboxClient?.Invoke() ?? client);
             SessionsProvider = serviceProvider.GetKeyedService<ITelegamiSessionsProvider>(key) ?? new InMemoryTelegamiSessionsProvider();
         }
 
-        private static ITelegramBotClient CreateClient(TelegamiBotConfig config)
+        private static ITelegramBotClient CreateClient(TelegamiBotConfig config, HttpClient? http, bool queued = false)
         {
             if (string.IsNullOrEmpty(config.Token))
             {
@@ -78,11 +93,11 @@ namespace Telegami
 
             var botClientOptions = new TelegramBotClientOptions(config.Token)
             {
-                RetryCount = config.RetryCount,
-                RetryThreshold = config.RetryThreshold
+                RetryCount = queued ? 0 : config.RetryCount,
+                RetryThreshold = queued ? 0 : config.RetryThreshold
             };
 
-            return new TelegramBotClient(botClientOptions, config.HttpClientFactory?.Invoke());
+            return new TelegramBotClient(botClientOptions, http);
         }
 
         /// <summary>Gets the application key that identifies this bot.</summary>
@@ -108,14 +123,40 @@ namespace Telegami
         /// <returns></returns>
         public async Task LaunchAsync()
         {
-            if (BotUser != null)
+            await _lifecycle.WaitAsync().ConfigureAwait(false);
+            try
             {
-                return;
+                ObjectDisposedException.ThrowIf(_stop.IsCancellationRequested, this);
+                if (BotUser != null) return;
+                var user = await Client.GetMe(_stop.Token).ConfigureAwait(false);
+                if (_outbox != null) await _outbox.StartAsync().ConfigureAwait(false);
+                BuildPipeline(user);
+                Client.StartReceiving((_, update, token) => ProcessUpdateAsync(update, token), ErrorHandler, cancellationToken: _stop.Token);
             }
-
-            BuildPipeline(await Client.GetMe());
-            Client.StartReceiving((_, update, token) => ProcessUpdateAsync(update, token), ErrorHandler);
+            finally { _lifecycle.Release(); }
         }
+
+        /// <summary>Stops receiving updates and waits for the outbox to settle active attempts.</summary>
+        public ValueTask DisposeAsync()
+        {
+            lock (_stop) return new ValueTask(_shutdown ??= ShutdownAsync());
+        }
+
+        private async Task ShutdownAsync()
+        {
+            // Cancel GetMe as well if shutdown races the initial launch.
+            await _stop.CancelAsync().ConfigureAwait(false);
+            await _lifecycle.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (_outbox != null) await _outbox.StopAsync().ConfigureAwait(false);
+                _stop.Dispose();
+            }
+            finally { _lifecycle.Release(); }
+        }
+
+        /// <inheritdoc cref="DisposeAsync"/>
+        public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
 
         internal void BuildPipeline(User botUser)
         {

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <PackageDescription>Durable outgoing message queues for Telegami using LiteDB.</PackageDescription>
+    <PackageTags>telegram;telegami;outbox;litedb</PackageTags>
+    <PackageReadmeFile>outbox.md</PackageReadmeFile>
+    <PackageIcon>logo-package.png</PackageIcon>
+    <Version>0.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../docs/outbox.md" Pack="true" PackagePath="" />
+    <None Include="../../assets/logo-package.png" Pack="true" PackagePath="" />
+    <PackageReference Include="LiteDB" />
+    <ProjectReference Include="../Telegami/Telegami.csproj" />
+  </ItemGroup>
+</Project>
